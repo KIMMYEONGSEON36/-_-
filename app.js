@@ -156,7 +156,7 @@ function publicLayout(content) {
   return `<main class="public-main"><header class="public-header"><a class="brand" href="#"><span class="brand-mark">D</span><span class="brand-name">Design Flow</span></a><button class="btn small" data-go="login">직원 로그인</button></header>${content}<div class="footer-note">Design Flow · 디자인 요청 포털</div></main>`;
 }
 function loginPage() {
-  return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW WORKSPACE</div><h1>직원 로그인</h1><p class="subhead">초대받은 디자이너와 SV 계정으로 로그인하세요.</p><form id="login-form"><div class="field"><label for="login-email">이메일</label><input id="login-email" type="email" autocomplete="username" required placeholder="name@company.com" /></div><div class="field" style="margin-top:14px"><label for="login-password">비밀번호</label><input id="login-password" type="password" autocomplete="current-password" required placeholder="비밀번호" /></div><div class="form-error" id="login-error">${esc(bootError)}</div><button class="btn primary login-submit" type="submit">로그인</button></form><div class="login-divider">또는</div><button class="text-link" data-go="request-form">디자인 요청 접수하기 →</button></div><p class="login-foot">계정은 관리자에게 초대받은 직원만 사용할 수 있습니다.</p></section>`;
+  return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW WORKSPACE</div><h1>직원 로그인</h1><p class="subhead">관리자는 비밀번호로, SV는 등록된 이메일 인증 링크로 입장합니다.</p><form id="login-form"><div class="field login-email-field"><label for="login-email">이메일</label><input id="login-email" type="email" autocomplete="username" required placeholder="name@company.com" /></div><div class="field" style="margin-top:14px"><label for="login-password">관리자 비밀번호</label><input id="login-password" type="password" autocomplete="current-password" placeholder="관리자 비밀번호" /></div><div class="form-error" id="login-error">${esc(bootError)}</div><button class="btn primary login-submit" type="submit">관리자 로그인</button></form><div class="login-divider">SV 계정</div><button class="btn login-submit" id="send-sv-link" type="button">이메일 인증 링크 보내기</button><p class="login-help" id="login-help">Supabase에 등록된 SV 이메일로 로그인 링크를 보냅니다.</p><button class="text-link" data-go="request-form">디자인 요청 접수하기 →</button></div><p class="login-foot">SV 이메일은 관리자에게 등록된 주소만 사용할 수 있습니다.</p></section>`;
 }
 function startupPage() {
   return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW SETUP</div><h1>데이터베이스 설정이 필요해요</h1><p class="subhead">Supabase 프로젝트에 데이터베이스 구조를 먼저 적용해야 앱을 연결할 수 있습니다.</p><div class="setup-callout">프로젝트 폴더의 <strong>supabase/schema.sql</strong> 내용을 Supabase 대시보드의 SQL Editor에서 실행한 뒤 새로고침해주세요.</div><button class="btn" data-go="request-form">디자인 요청 접수 열기</button></div></section>`;
@@ -532,10 +532,13 @@ async function initializeApp() {
     return;
   }
   try {
+    await DesignFlowData.consumeAuthCallback();
     const session = await DesignFlowData.getSession();
     currentUser = session?.user || null;
     if (currentUser) {
       currentProfile = await DesignFlowData.getProfile();
+      if (currentProfile && session.auth_method === "email_link" && currentProfile.role !== "sv") { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; bootError = "SV 계정만 이메일 인증으로 로그인할 수 있습니다."; route = "login"; render(); return; }
+      if (currentProfile && session.auth_method === "password" && currentProfile.role !== "designer") { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; bootError = "SV 계정은 이메일 인증 링크로 로그인해주세요."; route = "login"; render(); return; }
       if (!currentProfile) {
         bootError = "이 계정에 직원 역할이 아직 지정되지 않았습니다. Supabase에서 디자이너 또는 SV 역할을 연결해주세요.";
         currentUser = null;
@@ -668,17 +671,31 @@ function bindEvents() {
   document.querySelectorAll("[data-task]:not([data-task-status])").forEach(el => el.addEventListener("click", e => { if (e.target.closest("select")) return; go("task-detail", el.dataset.task); }));
   const menu = document.getElementById("menu-toggle"); if (menu) menu.addEventListener("click", () => document.getElementById("sidebar").classList.toggle("open"));
   const logout = document.getElementById("sign-out"); if (logout) logout.addEventListener("click", async () => { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; db = { requests: [], tasks: [], timeLogs: [], prices: [], requestProducts: [], files: [], reviews: [], requestItems: [], brands: [], masterItems: [], masterOptions: [], designArchive: [], masterAddresses: [], taskNotes: [] }; route = "login"; render(); });
+  const finishLogin = async (user, expectedRole) => {
+    currentUser = user;
+    currentProfile = await DesignFlowData.getProfile();
+    if (!currentProfile) { await DesignFlowData.signOut(); currentUser = null; throw new Error("등록된 직원 계정이 아닙니다. 관리자에게 이메일과 역할 등록을 요청해주세요."); }
+    if (currentProfile.role !== expectedRole) { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; throw new Error(expectedRole === "designer" ? "관리자 계정만 비밀번호로 로그인할 수 있습니다. SV 이메일 인증을 이용해주세요." : "SV 계정만 이메일 인증으로 로그인할 수 있습니다."); }
+    bootError = ""; route = currentProfile.role === "sv" ? "quote" : "dashboard";
+    try { await loadWorkspaceData(); workspaceError = ""; }
+    catch (loadError) { workspaceError = `로그인은 됐지만 업무 데이터를 불러오지 못했습니다. Supabase의 관련 표 권한을 확인해주세요. (${loadError.message})`; }
+    render();
+  };
   const loginForm = document.getElementById("login-form"); if (loginForm) loginForm.addEventListener("submit", async e => {
-    e.preventDefault(); const error = document.getElementById("login-error"); const button = loginForm.querySelector("button[type=submit]"); button.disabled = true; error.textContent = "로그인 중…";
-    try {
-      currentUser = await DesignFlowData.signIn(document.getElementById("login-email").value.trim(), document.getElementById("login-password").value);
-      currentProfile = await DesignFlowData.getProfile();
-      if (!currentProfile) { await DesignFlowData.signOut(); currentUser = null; throw new Error("계정에 디자이너 또는 SV 역할이 지정되지 않았습니다."); }
-      bootError = ""; route = currentProfile.role === "sv" ? "quote" : "dashboard";
-      try { await loadWorkspaceData(); workspaceError = ""; }
-      catch (loadError) { workspaceError = `로그인은 됐지만 업무 데이터를 불러오지 못했습니다. Supabase의 관련 표 권한을 확인해주세요. (${loadError.message})`; }
-      render();
-    } catch (err) { currentUser = null; currentProfile = null; error.textContent = err.message; button.disabled = false; }
+    e.preventDefault(); const error = document.getElementById("login-error"); const button = loginForm.querySelector("button[type=submit]");
+    if (!document.getElementById("login-password").value) { error.textContent = "관리자 비밀번호를 입력해주세요."; return; }
+    button.disabled = true; error.textContent = "로그인 중…";
+    try { const user = await DesignFlowData.signIn(document.getElementById("login-email").value.trim(), document.getElementById("login-password").value); await finishLogin(user, "designer"); }
+    catch (err) { currentUser = null; currentProfile = null; error.textContent = err.message; button.disabled = false; }
+  });
+  const sendSvLink = document.getElementById("send-sv-link"); if (sendSvLink) sendSvLink.addEventListener("click", async () => {
+    const email = document.getElementById("login-email").value.trim(); const error = document.getElementById("login-error"); const help = document.getElementById("login-help");
+    const emailInput = document.getElementById("login-email");
+    if (!email || !emailInput.reportValidity()) { error.textContent = "등록된 SV 이메일을 입력해주세요."; emailInput.focus(); return; }
+    sendSvLink.disabled = true; error.textContent = ""; help.textContent = "이메일 인증 링크를 보내는 중…";
+    try { await DesignFlowData.sendEmailLink(email); help.textContent = "주소가 등록되어 있다면 로그인 링크를 보냈습니다. 이메일을 확인해 링크를 눌러주세요."; }
+    catch (err) { error.textContent = err.message; help.textContent = "이메일 인증 링크를 보내지 못했습니다."; }
+    finally { sendSvLink.disabled = false; }
   });
   const kpiPeriodSelect = document.getElementById("request-kpi-period"); if (kpiPeriodSelect) kpiPeriodSelect.addEventListener("change", e => { kpiPeriod = e.target.value; render(); });
   const search = document.getElementById("request-search"); if (search) search.addEventListener("input", e => { searchTerm = e.target.value; const pos = e.target.selectionStart; render(); const next = document.getElementById("request-search"); next.focus(); next.setSelectionRange(pos,pos); });

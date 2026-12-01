@@ -200,6 +200,9 @@ h1 { margin: 7px 0 6px; font-size: 25px; line-height: 1.25; letter-spacing: -.8p
 .login-card form { text-align: left; }
 .login-submit { width: 100%; margin-top: 17px; min-height: 42px; }
 .login-divider { margin: 20px 0 10px; color: #a2abb4; font-size: 10px; }
+.login-email-field { text-align: left; }
+.login-help { margin: 9px 0 15px; color: #8995a4; font-size: 10px; line-height: 1.6; }
+#send-sv-link { width: 100%; min-height: 42px; }
 .login-foot { color: #9aa3ad; font-size: 10px; }
 .setup-callout { margin: 20px 0; padding: 14px; border: 1px solid #f0dcba; border-radius: 9px; background: #fffaf2; color: #765a30; font-size: 11px; line-height: 1.7; text-align: left; }
 .quote-layout { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(290px,.85fr); gap: 16px; align-items: stretch; }

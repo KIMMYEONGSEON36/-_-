@@ -25,6 +25,39 @@
     return payload;
   }
 
+  async function consumeAuthCallback() {
+    const url = new URL(window.location.href);
+    const params = new URLSearchParams(url.hash.replace(/^#/, ""));
+    const safeQuery = url.searchParams.has("request") ? `?${new URLSearchParams({ request: url.searchParams.get("request") })}` : "";
+    if (params.get("error") || url.searchParams.get("error")) {
+      const message = params.get("error_description") || url.searchParams.get("error_description") || "이메일 인증을 완료하지 못했습니다.";
+      history.replaceState(null, "", `${url.pathname}${safeQuery}`);
+      throw new Error(message.replace(/\+/g, " "));
+    }
+    let session = null;
+    const authCode = url.searchParams.get("code");
+    if (authCode) {
+      const verifier = localStorage.getItem("design-flow-auth-pkce-verifier");
+      if (!verifier) throw new Error("이메일 인증 링크를 요청한 모바일 브라우저에서 열어주세요. 링크를 다시 요청할 수 있습니다.");
+      session = await authRequest("token?grant_type=pkce", { auth_code: authCode, code_verifier: verifier });
+      localStorage.removeItem("design-flow-auth-pkce-verifier");
+      session.auth_method = "email_link";
+      session.expires_at = Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600);
+    } else {
+      const accessToken = params.get("access_token") || url.searchParams.get("access_token");
+      const refreshToken = params.get("refresh_token") || url.searchParams.get("refresh_token");
+      if (!accessToken || !refreshToken) return null;
+      const response = await fetch(`${baseUrl}/auth/v1/user`, { headers: { apikey: publishableKey, Authorization: `Bearer ${accessToken}` } });
+      const user = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(user.message || "이메일 인증 세션을 확인하지 못했습니다.");
+      const expiresIn = Number(params.get("expires_in") || url.searchParams.get("expires_in") || 3600);
+      session = { access_token: accessToken, refresh_token: refreshToken, expires_in: expiresIn, expires_at: Math.floor(Date.now() / 1000) + expiresIn, token_type: params.get("token_type") || "bearer", user, auth_method: "email_link" };
+    }
+    storeSession(session);
+    history.replaceState(null, "", `${url.pathname}${safeQuery}`);
+    return session;
+  }
+
   async function getSession() {
     let session = getStoredSession();
     if (!session) return null;
@@ -32,7 +65,7 @@
     if (!session.refresh_token) { storeSession(null); return null; }
     try {
       const next = await authRequest("token?grant_type=refresh_token", { refresh_token: session.refresh_token });
-      session = { ...next, expires_at: Math.floor(Date.now() / 1000) + Number(next.expires_in || 3600) };
+      session = { ...next, auth_method: session.auth_method, expires_at: Math.floor(Date.now() / 1000) + Number(next.expires_in || 3600) };
       storeSession(session);
       return session;
     } catch {
@@ -68,9 +101,20 @@
     ready: Boolean(baseUrl && publishableKey),
     async signIn(email, password) {
       const session = await authRequest("token?grant_type=password", { email, password });
-      storeSession({ ...session, expires_at: Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600) });
+      storeSession({ ...session, auth_method: "password", expires_at: Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600) });
       return session.user;
     },
+    async sendEmailLink(email) {
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const verifier = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      localStorage.setItem("design-flow-auth-pkce-verifier", verifier);
+      const redirectTo = `${window.location.origin}${window.location.pathname}`;
+      try { await authRequest(`otp?redirect_to=${encodeURIComponent(redirectTo)}`, { email, create_user: false, code_challenge: challenge, code_challenge_method: "s256" }); }
+      catch (error) { localStorage.removeItem("design-flow-auth-pkce-verifier"); throw error; }
+    },
+    async consumeAuthCallback() { return consumeAuthCallback(); },
     async signOut() {
       const session = await getSession();
       try { if (session) await api("/auth/v1/logout", { method: "POST" }); }
