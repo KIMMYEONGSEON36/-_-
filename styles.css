@@ -448,10 +448,20 @@ h1 { margin: 7px 0 6px; font-size: 25px; line-height: 1.25; letter-spacing: -.8p
 .master-field-options { display: flex; flex-wrap: wrap; gap: 10px 18px; }
 .master-field-options label { display: inline-flex; align-items: center; gap: 6px; }
 .master-field-options input { width: 15px; min-height: 15px; }
+.master-item-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.master-item-form .master-item-name, .master-item-form .master-item-unit { min-width: 0; }
+.size-quantity-rule-list { display: grid; gap: 8px; margin-bottom: 10px; }
+.size-quantity-rule-row { display: grid; grid-template-columns: minmax(120px,1fr) minmax(220px,2fr) auto; gap: 8px; align-items: center; }
+.size-quantity-rule-row input { width: 100%; }
+.master-item-form #md-add-size-rule { justify-self: start; }
 .btn.danger { color: #b42318; border-color: #efc4c0; }
 .danger-text { color: #b42318 !important; }
 
 @media (max-width: 767px) {
+  .master-item-form { grid-template-columns: 1fr; }
+  .size-quantity-rule-row { grid-template-columns: 1fr auto; }
+  .size-quantity-rule-row [data-rule-quantities] { grid-column: 1; grid-row: 2; }
+  .size-quantity-rule-row [data-remove-size-rule] { grid-column: 2; grid-row: 1 / span 2; }
   .master-row { grid-template-columns: minmax(0,1fr) auto auto; gap: 8px; }
   .master-row > button[data-master-edit] { grid-column: 2; }
   .master-row > button[data-master-toggle] { grid-column: 3; }
