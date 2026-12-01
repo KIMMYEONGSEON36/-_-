@@ -196,6 +196,9 @@ h1 { margin: 7px 0 6px; font-size: 25px; line-height: 1.25; letter-spacing: -.8p
 .login-card { width: min(420px, calc(100vw - 36px)); padding: 31px; border: 1px solid var(--line); border-radius: 15px; background: white; box-shadow: 0 12px 40px #2030470a; text-align: center; }
 .login-mark { margin: 0 auto 20px; width: 42px; height: 42px; border-radius: 13px; font-size: 21px; }
 .login-card h1 { margin-top: 9px; font-size: 24px; }
+.login-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 20px 0; padding: 4px; border-radius: 10px; background: #f3f6fa; }
+.login-tab { min-height: 38px; border: 0; border-radius: 7px; background: transparent; color: #7c899a; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.login-tab.active { background: white; color: #315fc5; box-shadow: 0 1px 4px #1d2d4218; }
 .login-card .subhead { margin-bottom: 23px; }
 .login-card form { text-align: left; }
 .login-submit { width: 100%; margin-top: 17px; min-height: 42px; }
@@ -204,6 +207,14 @@ h1 { margin: 7px 0 6px; font-size: 25px; line-height: 1.25; letter-spacing: -.8p
 .login-help { margin: 9px 0 15px; color: #8995a4; font-size: 10px; line-height: 1.6; }
 #send-sv-link { width: 100%; min-height: 42px; }
 .login-foot { color: #9aa3ad; font-size: 10px; }
+.sv-access-panel { display: grid; gap: 15px; }
+.sv-code-list { display: grid; gap: 8px; }
+.sv-code-row { display: grid; grid-template-columns: minmax(110px,1fr) minmax(100px,.8fr) auto minmax(180px,auto); align-items: center; gap: 12px; padding: 12px; border: 1px solid #edf0f4; border-radius: 9px; background: #fbfcfe; }
+.sv-code-row > div:first-child { display: grid; gap: 5px; }
+.sv-code-row small { color: #8995a4; font-size: 10px; }
+.sv-code-row code { color: #344256; font-size: 12px; font-weight: 700; letter-spacing: .3px; }
+.sv-code-actions { display: flex; justify-content: flex-end; align-items: center; gap: 9px; }
+@media (max-width: 700px) { .sv-code-row { grid-template-columns: 1fr auto; } .sv-code-actions { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; } }
 .setup-callout { margin: 20px 0; padding: 14px; border: 1px solid #f0dcba; border-radius: 9px; background: #fffaf2; color: #765a30; font-size: 11px; line-height: 1.7; text-align: left; }
 .quote-layout { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(290px,.85fr); gap: 16px; align-items: stretch; }
 .quote-form { padding: 23px; }

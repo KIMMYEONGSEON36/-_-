@@ -1,6 +1,6 @@
 const today = new Date();
 const isoDay = (offset = 0) => { const d = new Date(today); d.setDate(d.getDate() + offset); return d.toISOString().slice(0, 10); };
-let db = { requests: [], tasks: [], timeLogs: [], prices: [], requestProducts: [], files: [], reviews: [], requestItems: [], brands: [], masterItems: [], masterOptions: [], designArchive: [], masterAddresses: [], taskNotes: [] };
+let db = { svAccessCodes: [], requests: [], tasks: [], timeLogs: [], prices: [], requestProducts: [], files: [], reviews: [], requestItems: [], brands: [], masterItems: [], masterOptions: [], designArchive: [], masterAddresses: [], taskNotes: [] };
 const reviewToken = new URLSearchParams(window.location.search).get("review") || "";
 let route = reviewToken ? "public-review" : new URLSearchParams(window.location.search).get("request") === "1" ? "request-form" : "dashboard";
 let selectedRequest = null;
@@ -14,6 +14,9 @@ let taskFilter = "전체";
 let toastTimer;
 let currentUser = null;
 let currentProfile = null;
+let currentSvAccess = null;
+let loginTab = "sv";
+let svCodeEditId = null;
 let bootError = "";
 let workspaceError = "";
 let savedRequestRows = new Map();
@@ -47,7 +50,7 @@ let fileUploadError = "";
 function rowRequest(r) {
   return { id: r.id, requested_by: r.requested_by ?? (currentProfile?.role === "sv" ? currentUser?.id : null), title: r.title, type: r.type, brand: r.brand, store: r.store || null, requester: r.requester, contact: r.contact || null, created: r.created, deadline: r.deadline || null, status: r.status, completed_at: r.completed_at || null, total_sales: r.total_sales ?? null, total_cost: r.total_cost ?? null, net_profit: r.net_profit ?? null, financials_manual: Boolean(r.financials_manual), designer_memos: r.designer_memos || [], review_done: r.review_done || {}, priority: r.priority, purpose: r.purpose, details: r.details, product: r.product || null, quantity: r.quantity || null, ...(requestCatalogAvailable ? { print_side: r.print_side || "단면" } : {}), use: r.use || null, reference: r.reference || null, ai: r.ai || null };
 }
-function canViewRequest(request) { return currentProfile?.role === "designer" || (currentProfile?.role === "sv" && request.requested_by === currentUser?.id); }
+function canViewRequest(request) { return currentProfile?.role === "designer" || (currentProfile?.role === "sv" && (request.requested_by === currentUser?.id || request.requester === currentSvAccess?.sv_name || currentSvAccess?.brand_name === "전체" || request.brand === currentSvAccess?.brand_name)); }
 function rowTask(t) { return { id: t.id, request_id: t.requestId, name: t.name, step: t.step, brand: t.brand, due: t.due || null, status: t.status, priority: t.priority, estimate: Number(t.estimate) || 0, actual: Number(t.actual) || 0, completed_at: t.completedAt || null }; }
 function mapRequest(r) { return { ...r, created: String(r.created || "").slice(0,10), deadline: r.deadline ? String(r.deadline).slice(0,10) : "", completed_at: r.completed_at ? String(r.completed_at).slice(0,10) : "", total_sales: r.total_sales == null ? null : Number(r.total_sales), total_cost: r.total_cost == null ? null : Number(r.total_cost), net_profit: r.net_profit == null ? null : Number(r.net_profit), financials_manual: Boolean(r.financials_manual), designer_memos: r.designer_memos || [], review_done: r.review_done || {}, ai: r.ai || { summary: "", missing: [], steps: [] } }; }
 function mapTask(t) { return { id: t.id, requestId: t.request_id, name: t.name, step: t.step, brand: t.brand, due: t.due ? String(t.due).slice(0,10) : "", status: t.status, priority: t.priority, estimate: t.estimate, actual: t.actual, completedAt: t.completed_at || null }; }
@@ -139,7 +142,7 @@ function statusClass(status) { return ({ "접수": "blue", "시안작업중": "b
 function priorityClass(priority) { return ({ "긴급": "red", "높음": "amber", "보통": "blue", "낮음": "" })[priority] || ""; }
 function badge(text, cls = statusClass(text)) { return `<span class="badge ${cls}">${esc(text)}</span>`; }
 function notify(message) { const old = document.querySelector(".toast"); if (old) old.remove(); const node = document.createElement("div"); node.className = "toast"; node.textContent = message; document.body.append(node); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.remove(), 2600); }
-function go(next, data = null) { if (currentProfile?.role === "sv" && ["tasks","task-detail","calendar","prices","master-data"].includes(next)) next = "requests"; route = next; if (next === "request-detail") selectedRequest = data; if (next === "task-detail") selectedTask = data; window.scrollTo(0, 0); render(); }
+function go(next, data = null) { if (currentProfile?.role === "sv" && !["quote","requests","request-detail","request-form","request-success"].includes(next)) next = "requests"; route = next; if (next === "request-detail") selectedRequest = data; if (next === "task-detail") selectedTask = data; window.scrollTo(0, 0); render(); }
 
 function layout(content) {
   const designerItems = [["dashboard", "◫", "대시보드"], ["requests", "▤", "요청 관리"], ["tasks", "☷", "작업 관리"], ["calendar", "▦", "일정"], ["master-data", "⚙", "운영 데이터 관리"], ["quote", "₩", "견적 확인"], ["prices", "⊞", "단가표 관리"]];
@@ -156,7 +159,8 @@ function publicLayout(content) {
   return `<main class="public-main"><header class="public-header"><a class="brand" href="#"><span class="brand-mark">D</span><span class="brand-name">Design Flow</span></a><button class="btn small" data-go="login">직원 로그인</button></header>${content}<div class="footer-note">Design Flow · 디자인 요청 포털</div></main>`;
 }
 function loginPage() {
-  return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW WORKSPACE</div><h1>직원 로그인</h1><p class="subhead">관리자는 비밀번호로, SV는 등록된 이메일 인증 링크로 입장합니다.</p><form id="login-form"><div class="field login-email-field"><label for="login-email">이메일</label><input id="login-email" type="email" autocomplete="username" required placeholder="name@company.com" /></div><div class="field" style="margin-top:14px"><label for="login-password">관리자 비밀번호</label><input id="login-password" type="password" autocomplete="current-password" placeholder="관리자 비밀번호" /></div><div class="form-error" id="login-error">${esc(bootError)}</div><button class="btn primary login-submit" type="submit">관리자 로그인</button></form><div class="login-divider">SV 계정</div><button class="btn login-submit" id="send-sv-link" type="button">이메일 인증 링크 보내기</button><p class="login-help" id="login-help">Supabase에 등록된 SV 이메일로 로그인 링크를 보냅니다.</p><button class="text-link" data-go="request-form">디자인 요청 접수하기 →</button></div><p class="login-foot">SV 이메일은 관리자에게 등록된 주소만 사용할 수 있습니다.</p></section>`;
+  const svTab = loginTab === "sv";
+  return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW WORKSPACE</div><h1>Design Flow 입장</h1><div class="login-tabs"><button class="login-tab ${svTab?"active":""}" data-login-tab="sv">SV 입장 (코드 인증)</button><button class="login-tab ${!svTab?"active":""}" data-login-tab="admin">관리자 로그인</button></div>${svTab?`<form id="sv-code-form"><div class="field"><label for="sv-access-code">SV 입장 코드</label><input id="sv-access-code" autocomplete="one-time-code" autocapitalize="characters" required placeholder="예: SV-1004" /></div><div class="form-error" id="login-error">${esc(bootError)}</div><button class="btn primary login-submit" type="submit">입장하기</button></form><p class="login-help">관리자에게 발급받은 SV 전용 입장 코드를 입력해 주세요.</p><button class="text-link" data-go="request-form">코드 없이 바로 디자인 요청 접수하기 →</button>`:`<form id="login-form"><div class="field"><label for="login-email">관리자 이메일</label><input id="login-email" type="email" autocomplete="username" required placeholder="name@company.com" /></div><div class="field" style="margin-top:14px"><label for="login-password">관리자 비밀번호</label><input id="login-password" type="password" autocomplete="current-password" required placeholder="비밀번호" /></div><div class="form-error" id="login-error">${esc(bootError)}</div><button class="btn primary login-submit" type="submit">관리자 로그인</button></form>`}</div></section>`;
 }
 function startupPage() {
   return `<section class="login-page"><div class="login-card"><div class="brand-mark login-mark">D</div><div class="eyebrow">DESIGN FLOW SETUP</div><h1>데이터베이스 설정이 필요해요</h1><p class="subhead">Supabase 프로젝트에 데이터베이스 구조를 먼저 적용해야 앱을 연결할 수 있습니다.</p><div class="setup-callout">프로젝트 폴더의 <strong>supabase/schema.sql</strong> 내용을 Supabase 대시보드의 SQL Editor에서 실행한 뒤 새로고침해주세요.</div><button class="btn" data-go="request-form">디자인 요청 접수 열기</button></div></section>`;
@@ -481,7 +485,13 @@ function taskDetail() {
 
 function masterDataPage() {
   if(currentProfile?.role!=="designer")return `<section class="page">${head("ACCESS","접근할 수 없습니다","운영 데이터는 디자인팀 전용입니다.")}</section>`;
-  const tabs=[["brands","브랜드"],["items","요청 품목"],["archive","기존 디자인"],["options","요청 목적"],["addresses","배송지"]];
+  const tabs=[["brands","브랜드"],["items","요청 품목"],["archive","기존 디자인"],["options","요청 목적"],["addresses","배송지"],["sv-codes","SV 입장 코드"]];
+  if(masterTab==="sv-codes") {
+    const editingCode=db.svAccessCodes.find(row=>row.id===svCodeEditId);
+    const brandChoices=[...new Set(["전체",...db.brands.map(row=>row.name)])];
+    const codeRows=db.svAccessCodes.map(row=>`<article class="sv-code-row"><div><strong>${esc(row.sv_name)}</strong><small>담당 브랜드 · ${esc(row.brand_name)}</small></div><code>${esc(row.access_code)}</code><span class="badge ${row.is_active?"green":""}">${row.is_active?"활성":"비활성"}</span><div class="sv-code-actions"><button class="text-link" data-sv-code-edit="${row.id}">수정</button><button class="toggle-pill ${row.is_active?"on":""}" data-sv-code-toggle="${row.id}" data-active="${row.is_active}">${row.is_active?"사용 중":"비활성"}</button><button class="text-link danger-text" data-sv-code-delete="${row.id}">삭제</button></div></article>`).join("");
+    return `<section class="page">${head("MASTER DATA","운영 데이터 관리","SV 입장 코드를 발급하고 활성 상태를 관리합니다.")}<div class="master-tabs">${tabs.map(([key,label])=>`<button class="btn ${masterTab===key?"primary":""}" data-master-tab="${key}">${label}</button>`).join("")}</div><div class="panel sv-access-panel"><div class="panel-head"><div><div class="panel-title">SV 입장 코드 관리</div><div class="panel-sub">코드는 SV별 로그인 자격 증명입니다. 비활성화하면 해당 코드와 기존 SV 세션의 업무 데이터 접근이 차단됩니다.</div></div></div><form id="sv-code-form" class="price-form"><input id="sv-code-id" type="hidden" value="${esc(editingCode?.id||"")}"/><div class="field"><label for="sv-code-name">SV명</label><input id="sv-code-name" required maxlength="120" value="${esc(editingCode?.sv_name||"")}" placeholder="예: 나혜린"/></div><div class="field"><label for="sv-code-brand">담당 브랜드</label><select id="sv-code-brand" required><option value="">선택</option>${brandChoices.map(name=>`<option value="${esc(name)}" ${editingCode?.brand_name===name?"selected":""}>${esc(name)}</option>`).join("")}</select></div><div class="field"><label for="sv-code-value">SV 입장 코드</label><input id="sv-code-value" required minlength="6" maxlength="64" pattern="[A-Za-z0-9-]+" autocomplete="off" autocapitalize="characters" value="${esc(editingCode?.access_code||"")}" placeholder="예: SV-1004"/></div><button class="btn primary" type="submit">${editingCode?"변경 저장":"SV 등록"}</button>${editingCode?`<button class="btn" type="button" id="sv-code-cancel">취소</button>`:""}</form><div class="sv-code-list">${codeRows||`<div class="empty">등록된 SV 입장 코드가 없습니다.</div>`}</div></div></section>`;
+  }
   const source={brands:db.brands,items:db.masterItems,archive:db.designArchive,options:db.masterOptions,addresses:db.masterAddresses};
   const editing=masterEdit.id?(source[masterEdit.type]||[]).find(row=>row.id===masterEdit.id):null;
   const masterRows=source[masterTab]||[];
@@ -532,18 +542,24 @@ async function initializeApp() {
     return;
   }
   try {
-    await DesignFlowData.consumeAuthCallback();
     const session = await DesignFlowData.getSession();
     currentUser = session?.user || null;
+    currentSvAccess = session?.sv_access || null;
     if (currentUser) {
       currentProfile = await DesignFlowData.getProfile();
-      if (currentProfile && session.auth_method === "email_link" && currentProfile.role !== "sv") { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; bootError = "SV 계정만 이메일 인증으로 로그인할 수 있습니다."; route = "login"; render(); return; }
-      if (currentProfile && session.auth_method === "password" && currentProfile.role !== "designer") { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; bootError = "SV 계정은 이메일 인증 링크로 로그인해주세요."; route = "login"; render(); return; }
+      if (currentProfile && (session.auth_method === "sv_code" ? currentProfile.role !== "sv" : currentProfile.role !== "designer" || session.auth_method !== "password")) {
+        await DesignFlowData.signOut(); currentUser = null; currentProfile = null; currentSvAccess = null;
+        bootError = "로그인 방식과 계정 권한이 일치하지 않습니다. 올바른 입장 탭을 이용해주세요."; route = "login"; render(); return;
+      }
       if (!currentProfile) {
         bootError = "이 계정에 직원 역할이 아직 지정되지 않았습니다. Supabase에서 디자이너 또는 SV 역할을 연결해주세요.";
         currentUser = null;
         render();
         return;
+      }
+      if (currentProfile.role === "sv") {
+        try { const result = await DesignFlowData.backend("sv-access", { action: "session" }); currentSvAccess = result.sv_access; DesignFlowData.updateSvAccess(currentSvAccess); }
+        catch { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; currentSvAccess = null; bootError = "SV 입장 코드가 비활성화되었습니다. 관리자에게 확인해 주세요."; route = "login"; render(); return; }
       }
       route = currentProfile.role === "sv" ? "quote" : "dashboard";
       try { await loadWorkspaceData(); workspaceError = ""; }
@@ -635,7 +651,12 @@ function saveRequestItemFields(){
 }
 function parseSpecifications(value) { const result={}; String(value||"").split("\n").forEach(line=>{const pos=line.indexOf(":");if(pos>0){const key=line.slice(0,pos).trim(),val=line.slice(pos+1).trim();if(key&&val)result[key]=val;}});return result; }
 function bindMasterEvents() {
-  document.querySelectorAll("[data-master-tab]").forEach(el=>el.addEventListener("click",()=>{masterTab=el.dataset.masterTab;masterEdit={type:"",id:""};render();}));
+  document.querySelectorAll("[data-master-tab]").forEach(el=>el.addEventListener("click",async()=>{masterTab=el.dataset.masterTab;masterEdit={type:"",id:""};svCodeEditId=null;if(masterTab==="sv-codes"){el.disabled=true;try{db.svAccessCodes=await DesignFlowData.backend("sv-access",{action:"list"});}catch(error){notify(`SV 입장 코드를 불러오지 못했습니다: ${error.message}`);}finally{el.disabled=false;}}render();}));
+  const svCodeForm=document.getElementById("sv-code-form"); if(svCodeForm)svCodeForm.addEventListener("submit",async e=>{e.preventDefault();const button=svCodeForm.querySelector("button[type=submit]");button.disabled=true;try{await DesignFlowData.backend("sv-access",{action:"save",id:document.getElementById("sv-code-id").value||null,sv_name:document.getElementById("sv-code-name").value.trim(),brand_name:document.getElementById("sv-code-brand").value,access_code:document.getElementById("sv-code-value").value.trim().toUpperCase()});db.svAccessCodes=await DesignFlowData.backend("sv-access",{action:"list"});svCodeEditId=null;notify("SV 입장 코드를 저장했습니다.");render();}catch(error){button.disabled=false;notify(`SV 코드를 저장하지 못했습니다: ${error.message}`);}});
+  const svCodeCancel=document.getElementById("sv-code-cancel");if(svCodeCancel)svCodeCancel.addEventListener("click",()=>{svCodeEditId=null;render();});
+  document.querySelectorAll("[data-sv-code-edit]").forEach(el=>el.addEventListener("click",()=>{svCodeEditId=el.dataset.svCodeEdit;render();}));
+  document.querySelectorAll("[data-sv-code-toggle]").forEach(el=>el.addEventListener("click",async()=>{try{await DesignFlowData.backend("sv-access",{action:"toggle",id:el.dataset.svCodeToggle,is_active:el.dataset.active!=="true"});db.svAccessCodes=await DesignFlowData.backend("sv-access",{action:"list"});render();}catch(error){notify(`코드를 변경하지 못했습니다: ${error.message}`);}}));
+  document.querySelectorAll("[data-sv-code-delete]").forEach(el=>el.addEventListener("click",async()=>{if(!confirm("이 SV 입장 코드를 삭제할까요? 연결된 업무 데이터는 삭제되지 않습니다."))return;try{await DesignFlowData.backend("sv-access",{action:"delete",id:el.dataset.svCodeDelete});db.svAccessCodes=await DesignFlowData.backend("sv-access",{action:"list"});notify("SV 입장 코드를 삭제했습니다.");render();}catch(error){notify(`코드를 삭제하지 못했습니다: ${error.message}`);}}));
   document.querySelectorAll("[data-master-edit]").forEach(el=>el.addEventListener("click",()=>{masterEdit={type:masterTab,id:el.dataset.masterEdit};render();}));
   const cancel=document.getElementById("master-cancel");if(cancel)cancel.addEventListener("click",()=>{masterEdit={type:"",id:""};render();});
   const formEl=document.getElementById("master-form");if(formEl)formEl.addEventListener("submit",async e=>{
@@ -664,38 +685,33 @@ function bindMasterEvents() {
 }
 function bindEvents() {
   document.querySelectorAll("[data-go]").forEach(el => el.addEventListener("click", () => { if (el.dataset.go === "request-form") { form = {}; formStep = 0; requestCart=[]; cartDraft={}; cartEditIndex=-1; requestDraft={ requestType:"NEW", brandId:"", store:"", requester:"", title:"", purpose:"", details:"", deadline:"", deliverySearch:"", deliveryAddress:"" }; } if (el.dataset.go === "login") route = "login"; go(el.dataset.go); }));
+  document.querySelectorAll("[data-login-tab]").forEach(el => el.addEventListener("click", () => { loginTab = el.dataset.loginTab; bootError = ""; render(); }));
   document.querySelectorAll("[data-request]").forEach(el => el.addEventListener("click", () => { reviewShareLink = ""; go("request-detail", el.dataset.request); }));
   document.querySelectorAll("[data-delete-request]").forEach(el => el.addEventListener("click", async e => { e.stopPropagation(); const id = el.dataset.deleteRequest; const request = db.requests.find(row => row.id === id); if (!request || !confirm(`“${request.title}” 요청을 삭제할까요? 연결된 작업과 이력도 삭제됩니다.`)) return; el.disabled = true; try { await DesignFlowData.remove("requests", id); db.requests = db.requests.filter(row => row.id !== id); db.tasks = db.tasks.filter(row => row.requestId !== id); db.files = db.files.filter(row => row.request_id !== id); db.reviews = db.reviews.filter(row => row.request_id !== id); savedRequestRows.delete(id); if (selectedRequest === id) { selectedRequest = null; route = "requests"; } notify("요청을 삭제했어요."); render(); } catch (error) { el.disabled = false; notify(`요청을 삭제하지 못했어요: ${error.message}`); } }));
   document.querySelectorAll("[data-review-request]").forEach(el => el.addEventListener("click", () => { reviewShareLink = ""; go("request-detail", el.dataset.reviewRequest); }));
   document.querySelectorAll("[data-delete-request]").forEach(el=>el.addEventListener("click",async e=>{e.stopPropagation();const id=el.dataset.deleteRequest,request=db.requests.find(row=>row.id===id);if(!request||!requestDeleteButton(request))return;if(!confirm("요청과 연결된 품목, 작업, 메모, 파일/시안 이력이 함께 삭제됩니다. 이 요청을 삭제할까요?"))return;el.disabled=true;try{await DesignFlowData.backend("design-review",{action:"delete_request",request_id:id});const removedTaskIds=db.tasks.filter(task=>task.requestId===id).map(task=>task.id);db.requests=db.requests.filter(row=>row.id!==id);db.tasks=db.tasks.filter(row=>row.requestId!==id);db.requestItems=db.requestItems.filter(row=>row.request_id!==id);db.files=db.files.filter(row=>row.request_id!==id);db.reviews=db.reviews.filter(row=>row.request_id!==id);db.taskNotes=db.taskNotes.filter(row=>!removedTaskIds.includes(row.task_id));savedRequestRows.delete(id);if(selectedRequest===id){selectedRequest=null;route="requests";}notify("요청과 연결 자료를 삭제했습니다.");render();}catch(error){el.disabled=false;notify(`삭제하지 못했습니다: ${error.message}`);}}));
   document.querySelectorAll("[data-task]:not([data-task-status])").forEach(el => el.addEventListener("click", e => { if (e.target.closest("select")) return; go("task-detail", el.dataset.task); }));
   const menu = document.getElementById("menu-toggle"); if (menu) menu.addEventListener("click", () => document.getElementById("sidebar").classList.toggle("open"));
-  const logout = document.getElementById("sign-out"); if (logout) logout.addEventListener("click", async () => { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; db = { requests: [], tasks: [], timeLogs: [], prices: [], requestProducts: [], files: [], reviews: [], requestItems: [], brands: [], masterItems: [], masterOptions: [], designArchive: [], masterAddresses: [], taskNotes: [] }; route = "login"; render(); });
+  const logout = document.getElementById("sign-out"); if (logout) logout.addEventListener("click", async () => { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; currentSvAccess = null; db = { svAccessCodes: [], requests: [], tasks: [], timeLogs: [], prices: [], requestProducts: [], files: [], reviews: [], requestItems: [], brands: [], masterItems: [], masterOptions: [], designArchive: [], masterAddresses: [], taskNotes: [] }; route = "login"; render(); });
   const finishLogin = async (user, expectedRole) => {
     currentUser = user;
     currentProfile = await DesignFlowData.getProfile();
-    if (!currentProfile) { await DesignFlowData.signOut(); currentUser = null; throw new Error("등록된 직원 계정이 아닙니다. 관리자에게 이메일과 역할 등록을 요청해주세요."); }
-    if (currentProfile.role !== expectedRole) { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; throw new Error(expectedRole === "designer" ? "관리자 계정만 비밀번호로 로그인할 수 있습니다. SV 이메일 인증을 이용해주세요." : "SV 계정만 이메일 인증으로 로그인할 수 있습니다."); }
+    if (!currentProfile) { await DesignFlowData.signOut(); currentUser = null; throw new Error("등록된 직원 계정이 아닙니다. 관리자에게 계정 등록을 요청해주세요."); }
+    if (currentProfile.role !== expectedRole) { await DesignFlowData.signOut(); currentUser = null; currentProfile = null; currentSvAccess = null; throw new Error(expectedRole === "designer" ? "관리자 계정만 비밀번호로 로그인할 수 있습니다." : "유효한 SV 입장 코드가 아닙니다."); }
     bootError = ""; route = currentProfile.role === "sv" ? "quote" : "dashboard";
     try { await loadWorkspaceData(); workspaceError = ""; }
     catch (loadError) { workspaceError = `로그인은 됐지만 업무 데이터를 불러오지 못했습니다. Supabase의 관련 표 권한을 확인해주세요. (${loadError.message})`; }
     render();
   };
   const loginForm = document.getElementById("login-form"); if (loginForm) loginForm.addEventListener("submit", async e => {
-    e.preventDefault(); const error = document.getElementById("login-error"); const button = loginForm.querySelector("button[type=submit]");
-    if (!document.getElementById("login-password").value) { error.textContent = "관리자 비밀번호를 입력해주세요."; return; }
-    button.disabled = true; error.textContent = "로그인 중…";
+    e.preventDefault(); const error = document.getElementById("login-error"); const button = loginForm.querySelector("button[type=submit]"); button.disabled = true; error.textContent = "관리자 로그인 중…";
     try { const user = await DesignFlowData.signIn(document.getElementById("login-email").value.trim(), document.getElementById("login-password").value); await finishLogin(user, "designer"); }
     catch (err) { currentUser = null; currentProfile = null; error.textContent = err.message; button.disabled = false; }
   });
-  const sendSvLink = document.getElementById("send-sv-link"); if (sendSvLink) sendSvLink.addEventListener("click", async () => {
-    const email = document.getElementById("login-email").value.trim(); const error = document.getElementById("login-error"); const help = document.getElementById("login-help");
-    const emailInput = document.getElementById("login-email");
-    if (!email || !emailInput.reportValidity()) { error.textContent = "등록된 SV 이메일을 입력해주세요."; emailInput.focus(); return; }
-    sendSvLink.disabled = true; error.textContent = ""; help.textContent = "이메일 인증 링크를 보내는 중…";
-    try { await DesignFlowData.sendEmailLink(email); help.textContent = "주소가 등록되어 있다면 로그인 링크를 보냈습니다. 이메일을 확인해 링크를 눌러주세요."; }
-    catch (err) { error.textContent = err.message; help.textContent = "이메일 인증 링크를 보내지 못했습니다."; }
-    finally { sendSvLink.disabled = false; }
+  const svCodeForm = document.getElementById("sv-code-form"); if (svCodeForm) svCodeForm.addEventListener("submit", async e => {
+    e.preventDefault(); const error = document.getElementById("login-error"); const button = svCodeForm.querySelector("button[type=submit]"); button.disabled = true; error.textContent = "입장 코드를 확인하고 있습니다…";
+    try { const result = await DesignFlowData.signInWithSvCode(document.getElementById("sv-access-code").value.trim().toUpperCase()); currentSvAccess = result.sv_access; await finishLogin(result.user, "sv"); }
+    catch (err) { currentUser = null; currentProfile = null; currentSvAccess = null; error.textContent = err.message.includes("등록된 코드를") ? err.message : err.message; button.disabled = false; }
   });
   const kpiPeriodSelect = document.getElementById("request-kpi-period"); if (kpiPeriodSelect) kpiPeriodSelect.addEventListener("change", e => { kpiPeriod = e.target.value; render(); });
   const search = document.getElementById("request-search"); if (search) search.addEventListener("input", e => { searchTerm = e.target.value; const pos = e.target.selectionStart; render(); const next = document.getElementById("request-search"); next.focus(); next.setSelectionRange(pos,pos); });

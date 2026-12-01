@@ -61,6 +61,11 @@ async function requireStaff(req) {
   if (!profileResponse.ok) throw new Error(profiles?.message || profiles?.msg || "직원 프로필을 확인하지 못했습니다.");
   const profile = profiles?.[0] || null;
   if (!profile || !["designer", "sv"].includes(profile.role)) throw Object.assign(new Error("직원 권한이 필요합니다."), { status: 403 });
+  if (profile.role === "sv") {
+    const codes = await db(`/rest/v1/sv_access_codes?select=id,sv_name,brand_name&auth_user_id=eq.${encodeURIComponent(user.id)}&is_active=eq.true&limit=1`);
+    if (!codes?.[0]) throw Object.assign(new Error("활성 SV 입장 코드가 필요합니다."), { status: 403 });
+    profile.sv_access = codes[0];
+  }
   return profile;
 }
 async function signedDownload(file, forceDownload = true) {
@@ -206,9 +211,10 @@ module.exports = async function handler(req, res) {
       const file = await one(`/rest/v1/design_files?select=id,request_id,object_path,file_name&id=eq.${encodeURIComponent(String(req.body?.file_id || ""))}&limit=1`);
       if (!file) return json(res, 404, { error: "파일을 찾을 수 없습니다." });
       if (profile.role === "sv") {
-        const request = await one(`/rest/v1/requests?select=id,requested_by,requester&id=eq.${encodeURIComponent(file.request_id)}&limit=1`);
-        const isOwner = request?.requested_by === profile.user_id;
-        if (!isOwner) return json(res, 403, { error: "본인이 요청한 건의 파일만 열 수 있습니다." });
+        const request = await one(`/rest/v1/requests?select=id,requested_by,requester,brand&id=eq.${encodeURIComponent(file.request_id)}&limit=1`);
+        const isOwner = request?.requested_by === profile.user_id || request?.requester === profile.sv_access?.sv_name;
+        const isAssignedBrand = profile.sv_access?.brand_name === "전체" || request?.brand === profile.sv_access?.brand_name;
+        if (!isOwner && !isAssignedBrand) return json(res, 403, { error: "배정된 요청의 파일만 열 수 있습니다." });
       }
       return json(res, 200, { url: await signedDownload(file) });
     }
