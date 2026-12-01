@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 const SUPABASE_URL = process.env.SUPABASE_URL || "https://ouujfsxhymgftbdlkeiu.supabase.co";
 const PUBLISHABLE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || "sb_publishable_tSxNnbGgeSL1I7Fw0ASWbQ_K3zI9VqQ";
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const CODE_RE = /^[A-Z0-9-]{6,64}$/;
+const CODE_RE = /^\d{4}$/;
 const attempts = new Map();
 
 function json(res, status, body) {
@@ -102,7 +102,7 @@ module.exports = async function handler(req, res) {
       const svName = String(req.body?.sv_name || "").trim().slice(0, 120);
       const brandName = String(req.body?.brand_name || "").trim().slice(0, 120);
       const code = normalizedCode(req.body?.access_code);
-      if (!svName || !brandName || !CODE_RE.test(code)) return json(res, 400, { error: "SV명, 담당 브랜드와 6~64자의 영문·숫자·하이픈 코드를 입력해주세요." });
+      if (!svName || !brandName || !CODE_RE.test(code)) return json(res, 400, { error: "SV명, 담당 브랜드와 4자리 숫자 코드를 입력해주세요." });
       const duplicate = await db(`/rest/v1/sv_access_codes?select=id&access_code=eq.${encodeURIComponent(code)}${id ? `&id=neq.${encodeURIComponent(id)}` : ""}&limit=1`);
       if (duplicate.length) return json(res, 409, { error: "이미 사용 중인 입장 코드입니다." });
       let authUserId;
@@ -128,6 +128,8 @@ module.exports = async function handler(req, res) {
     }
     return json(res, 400, { error: "요청 작업을 확인할 수 없습니다." });
   } catch (error) {
-    return json(res, error.status || 500, { error: error.message || "SV 코드 요청 처리 중 문제가 발생했습니다." });
+    const message = error.message || "SV 코드 요청 처리 중 문제가 발생했습니다.";
+    const migrationMissing = /sv_access_codes|sv_access_code_attempt_allowed/i.test(message) && /does not exist|not found|could not find|schema cache|PGRST/i.test(message);
+    return json(res, migrationMissing ? 503 : (error.status || 500), { error: migrationMissing ? "Supabase에 SV 입장 코드 마이그레이션을 먼저 적용해주세요: supabase/migrations/20261201_sv_access_codes.sql" : message });
   }
 };
