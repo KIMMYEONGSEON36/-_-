@@ -195,7 +195,7 @@ module.exports = async function handler(req, res) {
       if (!requestId) return json(res, 400, { error: "요청 번호가 필요합니다." });
       const request = await one(`/rest/v1/requests?select=id,requested_by,requester&id=eq.${encodeURIComponent(requestId)}&limit=1`);
       if (!request) return json(res, 404, { error: "요청을 찾을 수 없습니다." });
-      const isOwner = request.requested_by === profile.user_id || (!request.requested_by && request.requester === profile.display_name);
+      const isOwner = request.requested_by === profile.user_id;
       if (profile.role !== "designer" && !(profile.role === "sv" && isOwner)) return json(res, 403, { error: "디자인팀 또는 요청자 본인만 요청을 삭제할 수 있습니다." });
       const files = await db(`/rest/v1/design_files?select=object_path&request_id=eq.${encodeURIComponent(requestId)}`);
       if (files?.length) await db(`/storage/v1/object/${BUCKET}`, { method: "DELETE", body: { prefixes: files.map(file => file.object_path) } });
@@ -205,6 +205,11 @@ module.exports = async function handler(req, res) {
     if (action === "file_link") {
       const file = await one(`/rest/v1/design_files?select=id,request_id,object_path,file_name&id=eq.${encodeURIComponent(String(req.body?.file_id || ""))}&limit=1`);
       if (!file) return json(res, 404, { error: "파일을 찾을 수 없습니다." });
+      if (profile.role === "sv") {
+        const request = await one(`/rest/v1/requests?select=id,requested_by,requester&id=eq.${encodeURIComponent(file.request_id)}&limit=1`);
+        const isOwner = request?.requested_by === profile.user_id;
+        if (!isOwner) return json(res, 403, { error: "본인이 요청한 건의 파일만 열 수 있습니다." });
+      }
       return json(res, 200, { url: await signedDownload(file) });
     }
     if (action === "create_link") {
